@@ -11,6 +11,13 @@ inputs:
     description: Path to the checked-out caller repo on disk.
     required: false
     default: ${{ github.workspace }}
+  upload_artifacts:
+    description: >
+      Upload preflight_output as a workflow artifact. Set false when using
+      act (apparently a known issue), or
+      leave default on gh actions
+    required: false
+    default: 'true'
 
 runs:
   using: composite
@@ -35,8 +42,9 @@ runs:
     # Pre-built colcon install for px4_msgs + ros_workspace_extra. The run
     # scripts source this as an underlay and skip rebuilding those packages,
     # saving the 5-7 min px4_msgs compile on every job.
+    # issue: (see https://github.com/nektos/act/issues/107)
     - name: Restore ROS external deps
-      if: ${{ fromJson(inputs.case-json).type != 'px4_build' }}
+      if: ${{ fromJson(inputs.case-json).type != 'px4_build' && env.ACT != 'true' }}
       uses: actions/cache@v4
       with:
         path: /opt/ros_external_ws
@@ -70,7 +78,7 @@ runs:
         "
         } >> "$GITHUB_STEP_SUMMARY"
     - name: Restore PX4 ccache
-      if: ${{ fromJson(inputs.case-json).type != 'ros_unit' }}
+      if: ${{ fromJson(inputs.case-json).type != 'ros_unit' && env.ACT != 'true' }}
       uses: actions/cache@v4
       with:
         path: ~/.ccache
@@ -84,7 +92,7 @@ runs:
     # Only bin/ and etc/ are cached — intermediate object files are handled
     # by ccache above instead.
     - name: Restore PX4 build
-      if: ${{ fromJson(inputs.case-json).type != 'ros_unit' }}
+      if: ${{ fromJson(inputs.case-json).type != 'ros_unit' && env.ACT != 'true' }}
       uses: actions/cache@v4
       with:
         path: |
@@ -93,7 +101,7 @@ runs:
         key: px4-sitl-${{ steps.cache-keys.outputs.px4_sha }}-${{ runner.os }}
 
     - name: Restore Micro-XRCE-DDS Agent
-      if: ${{ fromJson(inputs.case-json).type == 'sim' }}
+      if: ${{ fromJson(inputs.case-json).type == 'sim' && env.ACT != 'true' }}
       id: xrce-cache
       uses: actions/cache@v4
       with:
@@ -112,7 +120,9 @@ runs:
     - name: Upload artifacts
       # `always()` so artifacts upload on test failure too — that's when
       # they're most useful for debugging.
-      if: always()
+      # ACT=true: skip upload so sim runs don't depend on act
+      # artifact server: override via upload_artifacts input
+      if: ${{ always() && inputs.upload_artifacts == 'true' && env.ACT != 'true' }}
       uses: actions/upload-artifact@v4
       with:
         name: preflight-${{ fromJson(inputs.case-json).name }}-${{ github.run_id }}
